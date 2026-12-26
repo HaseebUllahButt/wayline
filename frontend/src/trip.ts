@@ -27,18 +27,18 @@ export type Trip = Form & {
   start: number
 }
 export const levels = ['Low', 'Moderate', 'High', 'Severe', 'No travel']
-export const colors = ['#129660', '#e8ab17', '#f17424', '#db3246', '#751831']
 export const layers = ['Wind speed', 'Rainfall', 'Snowfall', 'Weather off']
 export const scales = [
-  [0, 15, 25, 35, 45, 55],
-  [0, 0.05, 0.1, 0.25, 0.5, 1],
-  [0, 0.25, 0.5, 1, 2, 3],
+  [15, 25, 35, 45, 55],
+  [0.05, 0.1, 0.25, 0.5, 1],
+  [0.25, 0.5, 1, 2, 3],
 ]
-export const palette = ['#a8ddfb', '#52b9ee', '#23c6a3', '#fbcd45', '#ff8637', '#ec394c']
 export const clock = (t: number) =>
   new Date(t * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
 export const date = (t: number) =>
   new Date(t * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+export const hourOf = (t: number) =>
+  new Date(t * 1000).toLocaleTimeString('en-US', { hour: 'numeric' })
 export const zone = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' })
   .formatToParts()
   .find((p) => p.type === 'timeZoneName')?.value
@@ -57,4 +57,50 @@ export const initial: Form = {
   interval: 25,
   load: 35000,
   departure: (Math.floor(Date.now() / 3600000) + 1) * 3600,
+}
+
+// Mile reached at each vertex of the route line, scaled to the road distance.
+function milestones(route: Route) {
+  const marks = [0]
+  for (let i = 1; i < route.line.length; i++) {
+    const [x, y] = route.line[i],
+      [u, v] = route.line[i - 1]
+    marks.push(marks[i - 1] + Math.hypot((x - u) * Math.cos((y * Math.PI) / 180), y - v))
+  }
+  const scale = route.distance / (marks.at(-1) || 1)
+  return marks.map((m) => m * scale)
+}
+// Part of the route line between two miles.
+export function stretch(route: Route, from: number, to: number): Pos[] {
+  const marks = milestones(route)
+  const at = (mile: number): Pos => {
+    const i = Math.max(
+      1,
+      marks.findIndex((m) => m >= mile),
+    )
+    const [u, v] = route.line[i - 1],
+      [x, y] = route.line[i]
+    const f = Math.min(1, Math.max(0, (mile - marks[i - 1]) / (marks[i] - marks[i - 1] || 1)))
+    return [u + (x - u) * f, v + (y - v) * f]
+  }
+  const end = Math.min(to, route.distance)
+  return [at(from), ...route.line.filter((_, i) => marks[i] > from && marks[i] < end), at(end)]
+}
+// Each checkpoint stands for the road halfway to its neighbors.
+export function spans(route: Route) {
+  const { points } = route
+  return points.map((p, i) => ({
+    risk: p.risk,
+    from: i ? (points[i - 1].mile + p.mile) / 2 : 0,
+    to: i < points.length - 1 ? (p.mile + points[i + 1].mile) / 2 : route.distance,
+  }))
+}
+// Where the truck is at a given time, or nothing before departure and after arrival.
+export function truckAt(route: Route, time: number): Pos | undefined {
+  const next = route.points.findIndex((p) => p.eta > time)
+  if (next < 1) return
+  const a = route.points[next - 1],
+    b = route.points[next]
+  const mile = a.mile + ((b.mile - a.mile) * (time - a.eta)) / (b.eta - a.eta)
+  return stretch(route, mile, mile)[0]
 }

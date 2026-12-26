@@ -1,55 +1,99 @@
 import L from 'leaflet'
-import { type Field, scales, palette } from './trip'
+import { type Field, scales } from './trip'
 
-const rgb = palette.map((c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)))
+// One cold hue for weather strength. Warm colors belong to route risk only.
+const night = [
+  [64, 100, 124, 0.38],
+  [78, 126, 154, 0.52],
+  [108, 160, 188, 0.62],
+  [152, 197, 218, 0.7],
+  [208, 232, 242, 0.8],
+]
+const day = [
+  [158, 196, 218, 0.42],
+  [112, 164, 198, 0.52],
+  [66, 126, 172, 0.58],
+  [34, 88, 138, 0.66],
+  [14, 50, 92, 0.76],
+]
+export const bands = (dark: boolean) => (dark ? night : day)
 
-// Blend nearby observations without making dense roads look more hazardous.
+// Blend nearby observations without making dense roads look more hazardous,
+// then draw the result as stepped bands like a weather chart.
 export function paint(
   map: L.Map,
   canvas: HTMLCanvasElement,
   field: Field,
   layer: number,
   hour: number,
+  dark: boolean,
 ) {
-  const cell = 4
+  const fine = 2,
+    step = 5
   const size = map.getSize()
-  const w = (canvas.width = Math.ceil(size.x / cell)),
-    h = (canvas.height = Math.ceil(size.y / cell))
+  const w = (canvas.width = Math.ceil(size.x / fine)),
+    h = (canvas.height = Math.ceil(size.y / fine))
   if (layer === 3) return
   const ctx = canvas.getContext('2d')!
   const image = ctx.createImageData(w, h)
-  const totals = new Float32Array(w * h),
-    weights = new Float32Array(w * h),
-    alpha = new Float32Array(w * h)
+  const cell = fine * step
   const meters = map.distance(
     map.containerPointToLatLng([0, 0]),
     map.containerPointToLatLng([cell, 0]),
   )
-  const radius = Math.min(240, Math.max(12, 71000 / meters))
-  for (const { pos, hourly } of field) {
+  const radius = Math.max(48 / cell, 85000 / meters)
+  const points = field.map(({ pos, hourly }) => {
     const p = map.latLngToContainerPoint([pos[1], pos[0]]).divideBy(cell)
-    const value = hourly[hour][layer]
-    for (let y = Math.max(0, Math.floor(p.y - radius)); y <= Math.min(h - 1, p.y + radius); y++) {
-      for (let x = Math.max(0, Math.floor(p.x - radius)); x <= Math.min(w - 1, p.x + radius); x++) {
-        const d = ((x - p.x) ** 2 + (y - p.y) ** 2) / radius ** 2
+    return [p.x, p.y, hourly[hour][layer]]
+  })
+  // Weather changes slowly, so sample a coarse grid and interpolate between its nodes.
+  const gw = Math.ceil(w / step) + 2,
+    gh = Math.ceil(h / step) + 2
+  const values = new Float32Array(gw * gh),
+    cover = new Float32Array(gw * gh)
+  for (let y = 0; y < gh; y++)
+    for (let x = 0; x < gw; x++) {
+      let total = 0,
+        weight = 0,
+        near = 0
+      for (const [px, py, value] of points) {
+        const d = ((x - px) ** 2 + (y - py) ** 2) / radius ** 2
         if (d >= 1) continue
-        const weight = (1 - d) ** 3 / (d + 0.015),
-          i = y * w + x
-        weights[i] += weight
-        totals[i] += value * weight
-        alpha[i] = Math.max(alpha[i], (1 - d) ** 1.6)
+        const k = (1 - d) ** 3 / (d + 0.12)
+        total += value * k
+        weight += k
+        near += (1 - d) ** 2
       }
+      const i = y * gw + x
+      values[i] = weight ? total / weight : 0
+      cover[i] = Math.min(1, near * 2.2)
     }
-  }
-  const breaks = scales[layer]
-  for (let i = 0; i < weights.length; i++) {
-    if (!weights[i]) continue
-    const value = totals[i] / weights[i]
-    let j = 0
-    while (j < 4 && value > breaks[j + 1]) j++
-    const f = Math.min(1, (value - breaks[j]) / (breaks[j + 1] - breaks[j]))
-    for (let c = 0; c < 3; c++) image.data[4 * i + c] = rgb[j][c] * (1 - f) + rgb[j + 1][c] * f
-    image.data[4 * i + 3] = alpha[i] * Math.min(1, value / breaks[1]) * 152
-  }
+  const breaks = scales[layer],
+    steps = bands(dark)
+  const read = (grid: Float32Array, i: number, fx: number, fy: number) =>
+    (grid[i] * (1 - fx) + grid[i + 1] * fx) * (1 - fy) +
+    (grid[i + gw] * (1 - fx) + grid[i + gw + 1] * fx) * fy
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const gx = Math.floor(x / step),
+        gy = Math.floor(y / step),
+        i = gy * gw + gx
+      const value = read(values, i, x / step - gx, y / step - gy)
+      const slope =
+        (Math.abs(values[i + 1] - values[i]) + Math.abs(values[i + gw] - values[i])) / step
+      const soft = Math.max(slope, breaks[0] / 1000)
+      let level = 0
+      for (const b of breaks) level += Math.min(1, Math.max(0, (value - b) / soft + 0.5))
+      if (!level) continue
+      const lower = Math.max(0, Math.ceil(level) - 2),
+        upper = Math.ceil(level) - 1,
+        f = level - upper
+      const a = steps[lower],
+        b = steps[upper],
+        o = 4 * (y * w + x)
+      for (let c = 0; c < 3; c++) image.data[o + c] = a[c] * (1 - f) + b[c] * f
+      const alpha = upper ? a[3] * (1 - f) + b[3] * f : b[3] * f
+      image.data[o + 3] = alpha * read(cover, i, x / step - gx, y / step - gy) * 255
+    }
   ctx.putImageData(image, 0, 0)
 }

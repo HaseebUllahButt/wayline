@@ -1,19 +1,6 @@
 import { useState, useEffect, useRef, type FormEvent, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import {
-  ArrowDownUp,
-  ArrowRight,
-  CalendarDays,
-  ChevronRight,
-  CircleHelp,
-  FlaskConical,
-  LoaderCircle,
-  Moon,
-  ShieldCheck,
-  Sun,
-  Truck,
-  X,
-} from 'lucide-react'
+import { ArrowDownUp, ChevronRight, LoaderCircle, Moon, Sun, X } from 'lucide-react'
 import '@fontsource-variable/dm-sans'
 import 'leaflet/dist/leaflet.css'
 import { TripMap } from './TripMap'
@@ -28,7 +15,7 @@ import {
   clock,
   zone,
   levels,
-  colors,
+  spans,
 } from './trip'
 import './style.css'
 
@@ -69,9 +56,18 @@ function Modal({
 function Risk({ level }: { level: number }) {
   return (
     <span className="risk">
-      <i style={{ background: colors[level] }} />
+      <i className={'r' + level} />
       {levels[level]}
       {level < 4 ? ' risk' : ''}
+    </span>
+  )
+}
+function Lane({ route }: { route: Route }) {
+  return (
+    <span className="lane" role="img" aria-label="Risk along the route">
+      {spans(route).map((s, i) => (
+        <i key={i} className={'r' + s.risk} style={{ flexGrow: s.to - s.from }} />
+      ))}
     </span>
   )
 }
@@ -149,9 +145,10 @@ function Details({ route, trip }: { route: Route; trip: Trip }) {
   return (
     <>
       <p>
-        {trip.origin} to {trip.destination} · {duration(route.duration)} ·{' '}
+        {trip.origin} to {trip.destination}, {duration(route.duration)},{' '}
         {Math.round(route.distance)} mi
       </p>
+      <Lane route={route} />
       <div className="exposure">
         {route.miles.map(
           (m, i) =>
@@ -163,11 +160,7 @@ function Details({ route, trip }: { route: Route; trip: Trip }) {
             ),
         )}
       </div>
-      <p>
-        Average risk {route.average.toFixed(2)} / 4 · {trip.load.toLocaleString('en-US')} lb ·{' '}
-        {trip.sample ? 'Sample' : 'Forecast'} at arrival ({zone})
-      </p>
-      <table>
+      <table className="checkpoints">
         <thead>
           <tr>
             <th>Mile</th>
@@ -191,13 +184,14 @@ function Details({ route, trip }: { route: Route; trip: Trip }) {
           </tr>
         </thead>
         <tbody>
-          {route.points.map((p) => (
+          {route.points.map((p, i) => (
             <tr key={p.mile}>
               <td>{Math.round(p.mile)}</td>
               <td>
-                {date(p.eta)}
-                <br />
                 {clock(p.eta)}
+                {(!i || date(p.eta) !== date(route.points[i - 1].eta)) && (
+                  <span>{date(p.eta)}</span>
+                )}
               </td>
               <td>{p.weather[0].toFixed(1)}</td>
               <td>{+p.weather[1].toFixed(3)}</td>
@@ -209,8 +203,22 @@ function Details({ route, trip }: { route: Route; trip: Trip }) {
           ))}
         </tbody>
       </table>
+      <p>
+        {trip.sample ? 'Sample' : 'Forecast'} weather at arrival, {zone}. Average risk{' '}
+        {route.average.toFixed(2)} of 4 with {trip.load.toLocaleString('en-US')} lb.
+      </p>
     </>
   )
+}
+function exposure(route: Route) {
+  const parts = route.miles
+    .map((m, i) => ({ miles: Math.max(1, Math.round(m)), any: m > 0, level: levels[i] }))
+    .slice(1)
+    .filter((p) => p.any)
+    .reverse()
+    .slice(0, 2)
+    .map((p) => p.miles + ' mi ' + p.level.toLowerCase())
+  return parts.join(', ') || 'Low risk all the way'
 }
 function why(trip: Trip) {
   if (trip.best === null) return 'No travel. Every route has a blocked checkpoint.'
@@ -236,7 +244,9 @@ function App() {
   const [selected, select] = useState(0)
   const [modal, setModal] = useState<'guide' | 'details'>()
   const [dark, setDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches)
+  const [editing, setEditing] = useState(false)
   const active = useRef<AbortController | null>(null)
+  const editButton = useRef<HTMLButtonElement>(null)
   async function load(input?: Form) {
     active.current?.abort()
     const controller = new AbortController()
@@ -258,6 +268,7 @@ function App() {
       setForm({ origin, destination, departure, interval, load })
       select(data.best ?? 0)
       setTrip(data)
+      setEditing(false)
     } catch (e) {
       if (!controller.signal.aborted)
         setError(e instanceof Error ? e.message : 'Could not plan this trip.')
@@ -273,147 +284,45 @@ function App() {
     event.preventDefault()
     load(form)
   }
+  function cancel() {
+    active.current?.abort()
+    if (trip) {
+      const { origin, destination, departure, interval, load } = trip
+      setForm({ origin, destination, departure, interval, load })
+    }
+    setError('')
+    setEditing(false)
+    requestAnimationFrame(() => editButton.current?.focus())
+  }
+  const open = editing || (!trip && !loading)
   return (
     <div className="app" data-theme={dark ? 'dark' : 'light'}>
       <main>
         <aside>
           <header>
-            <h1 className="brand">
-              <svg viewBox="0 0 44 32" width="40" aria-hidden="true">
+            <h1>
+              <svg viewBox="0 0 44 32" width="34" aria-hidden="true">
                 <path fill="currentColor" d="M1 4h8l6.5 15L22 4h8L19 28h-7z" />
-                <path fill="#20ad88" d="M23 28 34 4h8L31 28z" />
+                <path fill="currentColor" opacity=".45" d="M23 28 34 4h8L31 28z" />
               </svg>
               Wayline
             </h1>
-            <nav>
-              <button
-                onClick={() => load()}
-                className="icon"
-                title="Sample trip"
-                aria-label="Sample trip"
-              >
-                <FlaskConical />
-              </button>
-              <button
-                onClick={() => setModal('guide')}
-                className="icon"
-                aria-label="About risk"
-                title="Risk guide"
-              >
-                <CircleHelp />
-              </button>
-              <button
-                onClick={() => setDark(!dark)}
-                className="icon"
-                aria-label="Change color theme"
-              >
-                {dark ? <Sun /> : <Moon />}
-              </button>
-            </nav>
+            <button
+              onClick={() => setDark(!dark)}
+              className="icon"
+              title={dark ? 'Light theme' : 'Dark theme'}
+              aria-label="Change color theme"
+            >
+              {dark ? <Sun /> : <Moon />}
+            </button>
           </header>
-          <form onSubmit={submit}>
-            <fieldset disabled={loading}>
-              <div className="places">
-                <label>
-                  <span>A</span>
-                  <input
-                    required
-                    aria-label="Origin"
-                    maxLength={100}
-                    placeholder="Origin city"
-                    value={form.origin}
-                    onChange={(e) => setForm({ ...form, origin: e.target.value })}
-                  />
-                </label>
-                <label>
-                  <span>B</span>
-                  <input
-                    required
-                    aria-label="Destination"
-                    maxLength={100}
-                    placeholder="Destination city"
-                    value={form.destination}
-                    onChange={(e) => setForm({ ...form, destination: e.target.value })}
-                  />
-                </label>
-                <button
-                  className="swap icon"
-                  type="button"
-                  aria-label="Swap locations"
-                  onClick={() =>
-                    setForm({ ...form, origin: form.destination, destination: form.origin })
-                  }
-                >
-                  <ArrowDownUp />
-                </button>
-              </div>
-              <div className="inputs">
-                <label>
-                  Departure · {zone}
-                  <span className="departure">
-                    <CalendarDays />
-                    {form.departure
-                      ? date(form.departure) + ', ' + clock(form.departure)
-                      : 'Select date'}
-                    <input
-                      type="datetime-local"
-                      aria-label="Departure"
-                      required
-                      value={local(form.departure)}
-                      onChange={(e) =>
-                        setForm({ ...form, departure: Date.parse(e.target.value) / 1000 })
-                      }
-                    />
-                  </span>
-                </label>
-                <label>
-                  Load weight
-                  <span className="weight">
-                    <input
-                      type="number"
-                      required
-                      min="0"
-                      max="1000000"
-                      placeholder="0"
-                      value={Number.isNaN(form.load) ? '' : form.load}
-                      onChange={(e) => setForm({ ...form, load: e.target.valueAsNumber })}
-                    />
-                    <span>lb</span>
-                  </span>
-                </label>
-              </div>
-              <div className="interval">
-                Checkpoint spacing
-                <div className="segments">
-                  {[10, 25, 50].map((v) => (
-                    <button
-                      key={v}
-                      type="button"
-                      aria-pressed={form.interval === v}
-                      onClick={() => setForm({ ...form, interval: v })}
-                    >
-                      {v} mi
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <button className="primary" disabled={loading}>
-                {loading ? (
-                  <>
-                    <LoaderCircle className="spin" /> Checking routes…
-                  </>
-                ) : (
-                  <>
-                    Compare routes
-                    <ArrowRight />
-                  </>
-                )}
-              </button>
-            </fieldset>
+          <div className="trip">
             {error && (
               <div role="alert">
-                {error}
-                {trip && ' Previous results still shown.'}
+                <span>
+                  {error}
+                  {trip && ' Previous results still shown.'}
+                </span>
                 <button
                   type="button"
                   className="icon"
@@ -424,13 +333,158 @@ function App() {
                 </button>
               </div>
             )}
-          </form>
-          {trip && (
+            {open ? (
+              <form onSubmit={submit}>
+                <div className="spread">
+                  <h2>{trip ? 'Edit trip' : 'Plan a trip'}</h2>
+                  {trip && (
+                    <button type="button" className="icon" aria-label="Cancel" onClick={cancel}>
+                      <X />
+                    </button>
+                  )}
+                </div>
+                <fieldset disabled={loading}>
+                  <div className="places">
+                    <label>
+                      <span>From</span>
+                      <input
+                        required
+                        autoFocus={editing}
+                        maxLength={100}
+                        placeholder="City, state"
+                        value={form.origin}
+                        onChange={(e) => setForm({ ...form, origin: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      <span>To</span>
+                      <input
+                        required
+                        maxLength={100}
+                        placeholder="City, state"
+                        value={form.destination}
+                        onChange={(e) => setForm({ ...form, destination: e.target.value })}
+                      />
+                    </label>
+                    <button
+                      className="icon"
+                      type="button"
+                      aria-label="Swap locations"
+                      onClick={() =>
+                        setForm({ ...form, origin: form.destination, destination: form.origin })
+                      }
+                    >
+                      <ArrowDownUp />
+                    </button>
+                  </div>
+                  <div className="pair">
+                    <label>
+                      Departure, {zone}
+                      <span className="field departure">
+                        {form.departure
+                          ? date(form.departure) + ', ' + clock(form.departure)
+                          : 'Select date'}
+                        <input
+                          type="datetime-local"
+                          aria-label="Departure"
+                          required
+                          value={local(form.departure)}
+                          onChange={(e) =>
+                            setForm({ ...form, departure: Date.parse(e.target.value) / 1000 })
+                          }
+                        />
+                      </span>
+                    </label>
+                    <label>
+                      Load weight
+                      <span className="field">
+                        <input
+                          type="number"
+                          required
+                          min="0"
+                          max="1000000"
+                          placeholder="0"
+                          value={Number.isNaN(form.load) ? '' : form.load}
+                          onChange={(e) => setForm({ ...form, load: e.target.valueAsNumber })}
+                        />
+                        lb
+                      </span>
+                    </label>
+                  </div>
+                  <div className="spacing" role="group" aria-label="Checkpoint spacing">
+                    Checkpoint every
+                    <div className="tabs">
+                      {[10, 25, 50].map((v) => (
+                        <button
+                          key={v}
+                          type="button"
+                          aria-pressed={form.interval === v}
+                          onClick={() => setForm({ ...form, interval: v })}
+                        >
+                          {v} mi
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <button className="primary">
+                    {loading ? (
+                      <>
+                        <LoaderCircle className="spin" /> Checking routes…
+                      </>
+                    ) : (
+                      'Compare routes'
+                    )}
+                  </button>
+                  <button type="button" className="link" onClick={() => load()}>
+                    Use the sample trip
+                  </button>
+                </fieldset>
+              </form>
+            ) : trip ? (
+              <>
+                <h2>
+                  {trip.origin} <span>to</span> {trip.destination}
+                </h2>
+                <p>
+                  Leaves {date(trip.departure)}, {clock(trip.departure)} {zone}
+                  <br />
+                  {trip.load.toLocaleString('en-US')} lb,{' '}
+                  {trip.sample ? 'sample weather' : 'live forecast'}
+                </p>
+                <div className="actions">
+                  {loading ? (
+                    <span className="status" role="status">
+                      <LoaderCircle className="spin" /> Checking routes…
+                    </span>
+                  ) : (
+                    <>
+                      <button
+                        ref={editButton}
+                        className="secondary"
+                        onClick={() => {
+                          setError('')
+                          setEditing(true)
+                        }}
+                      >
+                        Edit trip
+                      </button>
+                      {trip.sample && (
+                        <button className="link" onClick={() => load(form)}>
+                          Get live forecast
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              </>
+            ) : (
+              <span className="status" role="status">
+                <LoaderCircle className="spin" /> Checking routes…
+              </span>
+            )}
+          </div>
+          {trip && !open && (
             <section className="results" aria-label="Route options">
-              <div className="spread">
-                <h2>Route options</h2>
-                <span className="source">{trip.sample ? 'Sample weather' : 'Live forecast'}</span>
-              </div>
               {trip.routes.length < 3 && (
                 <p>
                   Only {trip.routes.length} distinct route{trip.routes.length === 1 ? '' : 's'}{' '}
@@ -438,64 +492,55 @@ function App() {
                 </p>
               )}
               {trip.best === null && <strong role="status">{why(trip)}</strong>}
-              {trip.routes.map((r, i) => (
-                <article key={i} className={i === selected ? 'selected' : ''}>
-                  <button className="route" aria-pressed={selected === i} onClick={() => select(i)}>
-                    <span className="row">
-                      <b>{duration(r.duration)}</b>
-                      <span>{Math.round(r.distance)} mi</span>
-                      <Risk level={r.peak} />
-                    </span>
-                    <span className="row via">
-                      <span>Via {r.name}</span>
-                      <span>
-                        {date(trip.departure + r.duration)}, {clock(trip.departure + r.duration)}
+              <div className="routes">
+                {trip.routes.map((r, i) => (
+                  <article key={i} className={i === selected ? 'selected' : ''}>
+                    <button
+                      className="route"
+                      aria-pressed={selected === i}
+                      onClick={() => select(i)}
+                    >
+                      <span className="spread">
+                        <b>{duration(r.duration)}</b>
+                        <Risk level={r.peak} />
                       </span>
-                    </span>
-                    <span className="risk-line" aria-label="Risk along the route">
-                      {r.points.map((p, j) => (
-                        <i
-                          key={j}
-                          style={{
-                            background: colors[p.risk],
-                            flexGrow:
-                              r.points[Math.min(j + 1, r.points.length - 1)].mile -
-                              r.points[Math.max(0, j - 1)].mile,
-                          }}
-                        />
-                      ))}
-                    </span>
-                    {trip.best === i && (
-                      <em title="Recommended route">
-                        <ShieldCheck />
-                        Best · {why(trip)}
-                      </em>
+                      <span className="spread via">
+                        <span>
+                          Via {r.name}, {Math.round(r.distance)} mi
+                        </span>
+                        <span>
+                          {date(trip.departure + r.duration)}, {clock(trip.departure + r.duration)}
+                        </span>
+                      </span>
+                      <Lane route={r} />
+                      {trip.best === i ? (
+                        <strong>Best. {why(trip)}</strong>
+                      ) : (
+                        <span className="exposed">{exposure(r)}</span>
+                      )}
+                    </button>
+                    {i === selected && (
+                      <button className="more" onClick={() => setModal('details')}>
+                        {r.points.length} checkpoints
+                        <ChevronRight />
+                      </button>
                     )}
-                  </button>
-                  <button
-                    aria-label={'Details via ' + r.name}
-                    className="icon detail"
-                    onClick={() => {
-                      select(i)
-                      setModal('details')
-                    }}
-                  >
-                    <ChevronRight />
-                  </button>
-                </article>
-              ))}
-              <small>
-                <Truck />
-                Check truck limits before driving.{' '}
-                <button onClick={() => setModal('guide')}>Risk guide</button>
-              </small>
+                  </article>
+                ))}
+              </div>
             </section>
           )}
+          <footer>
+            Check truck limits before driving.
+            <button className="link" onClick={() => setModal('guide')}>
+              Risk guide
+            </button>
+          </footer>
         </aside>
         {trip ? (
-          <TripMap {...{ trip, selected, select, dark }} details={() => setModal('details')} />
+          <TripMap {...{ trip, selected, select, dark }} />
         ) : (
-          <div className="placeholder">{loading && <LoaderCircle className="spin" />}</div>
+          <div className="map" aria-hidden="true" />
         )}
       </main>
       {modal && (
