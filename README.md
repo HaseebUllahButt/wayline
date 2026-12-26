@@ -20,7 +20,11 @@ npm ci
 npm run dev -- --port 5175
 ```
 
-Open http://localhost:5175. The first view uses three saved OSRM routes with simulated weather. The flask button restores the sample. Press **Compare routes** for a live search. Try a city and state like Chicago, IL or coordinates like 41.8781, -87.6298. Check the resolved locations before using the results. The first matching place wins when several have the same name.
+Open http://localhost:5175. The first view uses three saved OSRM routes with simulated weather. Select **Get live forecast** to check the same trip with current forecasts.
+
+Select **Edit trip** to change the trip details. Select **Compare routes** to run a live search. Select **Use the sample trip** to restore the example.
+
+Try a city and state like Chicago, IL or coordinates like 41.8781, -87.6298. Check the resolved locations before using the results. The first matching place wins when several have the same name.
 
 ## Read the application
 
@@ -29,8 +33,8 @@ Open http://localhost:5175. The first view uses three saved OSRM routes with sim
 3. Read [services.py](backend/services.py). Open-Meteo resolves places. OSRM supplies road coordinates, distances and durations. If direct alternatives fall short, the planner tries intermediate points on either side of the route. It skips paths that share at least 93% of the smaller set of rounded coordinate cells. These detours can include local roads or backtracking. The planner shows fewer routes when it cannot find three.
 4. Follow [trips.py](backend/trips.py). The planner scales segment times to the route total to account for turn delays. It locates checkpoints by cumulative road distance and estimates elapsed time within each segment. It includes both endpoints and the final partial interval.
 5. Open-Meteo supplies hourly wind, rain, showers and snow in batches of up to 40 locations. Wind uses mph. The planner interpolates wind at arrival and uses precipitation for the hour ending at or after arrival. It combines rain and showers in millimeters and converts snowfall from centimeters. Missing forecasts stop the comparison. Weather stays in process memory for 15 minutes and directions for one hour.
-6. Inspect [TripMap.tsx](frontend/src/TripMap.tsx) and [field.ts](frontend/src/field.ts). Leaflet draws routes and checkpoints. The canvas blends nearby samples by distance, including samples beside the roads. Playback uses 49 hourly frames from the current hour through hour 48. Changing the frame leaves arrival risk unchanged. The heatmap estimates conditions between observations.
-7. Select a route to highlight it. Open **Checkpoints** for the arrival forecast and exposure summary. Compare the colored strip against the table. The route strip follows road distance from origin to destination.
+6. Inspect [TripMap.tsx](frontend/src/TripMap.tsx) and [field.ts](frontend/src/field.ts). Leaflet draws routes and checkpoints. The canvas blends nearby samples by distance, including samples beside the roads. Playback uses 49 hourly frames from the current hour through hour 48. During the trip, the truck marker shows the estimated position at the selected hour. Changing the frame leaves arrival risk unchanged. The heatmap estimates conditions between observations.
+7. Select a route to highlight it. Select the checkpoint count on that route to see the arrival forecast and exposure summary. Compare the colored strip against the table. The route strip follows road distance from origin to destination.
 
 ## Decision rules
 
