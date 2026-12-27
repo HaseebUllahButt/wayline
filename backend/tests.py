@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
-from services import drop_detour, forecasts, locate
+from services import drop_detour, forecasts, locate, routes
 from trips import MILE, checkpoints, forecast_at, recommend, risk, summarize
 
 
@@ -110,6 +110,26 @@ class TripTests(SimpleTestCase):
         a, b, c, d = [0, 0, 0, 0], [1, 0, 5, 5], [1, 1, 5, 5], [2, 0, 5, 5]
         self.assertEqual(drop_detour([a, b, c, b, d], 2), [a, b, d])
         self.assertEqual(drop_detour([a, b, c, d], 2), [a, b, c, d])
+
+    @patch("services.directions")
+    def test_routes_search_beyond_shared_midpoint(self, directions):
+        a, b = (0, 0), (4, 0)
+
+        def track(y):
+            return [[*a, 0, 0], [2, y, 1000, 60], [*b, 1000, 60]]
+
+        def road_network(stops):
+            if len(stops) == 2:
+                return [("Direct", track(0)), ("North", track(1))]
+            if stops[1][0] < 2:
+                return [("South", track(-1))]
+            return [("Same road", track(0))]
+
+        directions.side_effect = road_network
+        self.assertEqual([name for name, _ in routes(a, b)], ["Direct", "North", "South"])
+        directions.side_effect = None
+        directions.return_value = [("Only road", track(0))]
+        self.assertEqual(len(routes(a, b)), 1)
 
     def test_sample_and_invalid_submission(self):
         trip = self.client.get("/api/trip").json()

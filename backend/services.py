@@ -171,15 +171,19 @@ def routes(a, b):
     options, footprints = [], []
     factor = math.cos(math.radians((a[1] + b[1]) / 2))
     dx, dy = (b[0] - a[0]) * factor, b[1] - a[1]
-    for offset in (0, 0.13, -0.13, 0.22, -0.22):
+    # Roads may converge near the midpoint. Try other parts of the corridor
+    # only if the original search still has fewer than three distinct paths.
+    probes = [(0.5, offset) for offset in (0, 0.13, -0.13, 0.22, -0.22)]
+    probes.extend((along, side) for along in (0.25, 0.75) for side in (0.15, -0.15))
+    for along, offset in probes:
         if not offset:
             candidates = directions([a, b])
             if not candidates:
                 raise ValueError("No connecting roads found. Check your locations.")
         else:
             via = (
-                (a[0] + b[0]) / 2 - offset * dy / factor,
-                (a[1] + b[1]) / 2 + offset * dx,
+                a[0] + (along * dx - offset * dy) / factor,
+                a[1] + along * dy + offset * dx,
             )
             try:
                 candidates = directions([a, via, b])

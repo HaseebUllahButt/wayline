@@ -504,8 +504,8 @@ function App() {
             <section className="results" aria-label="Route options">
               {trip.routes.length < 3 && (
                 <p>
-                  Only {trip.routes.length} distinct route{trip.routes.length === 1 ? '' : 's'}{' '}
-                  available.
+                  The routing service found only {trip.routes.length} distinct{' '}
+                  {trip.routes.length === 1 ? 'route' : 'routes'} for this trip.
                 </p>
               )}
               {trip.best === null && <strong role="status">{why(trip)}</strong>}
