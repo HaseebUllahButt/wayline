@@ -55,7 +55,8 @@ def forecast_at(hours, elapsed):
     wind, rain, snow = hours[i]
     if i and elapsed < i:
         wind += (hours[i - 1][0] - wind) * (i - elapsed)
-    return [wind, rain, snow]
+    # Judge the same wind value that the app shows.
+    return [round(wind, 1), rain, snow]
 
 
 def summarize(name, track, points, forecasts, start, load):
@@ -68,6 +69,8 @@ def summarize(name, track, points, forecasts, start, load):
         after = points[min(i + 1, len(points) - 1)]["mile"]
         miles[p["risk"]] += (after - before) / 2
     distance = points[-1]["mile"]
+    # Rounding lets routes with equal exposure tie, so the next rule can decide.
+    miles = [round(m, 3) for m in miles]
     return dict(
         name=name,
         line=[p[:2] for p in track],
@@ -75,7 +78,7 @@ def summarize(name, track, points, forecasts, start, load):
         miles=miles,
         duration=points[-1]["eta"] - points[0]["eta"],
         distance=distance,
-        average=sum(i * m for i, m in enumerate(miles)) / distance,
+        average=round(sum(i * m for i, m in enumerate(miles)) / distance, 4),
         peak=max(p["risk"] for p in points),
     )
 

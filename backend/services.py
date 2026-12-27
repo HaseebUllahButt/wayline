@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import re
 from collections import Counter
 from pathlib import Path
 from threading import Lock
@@ -24,34 +25,52 @@ class Unavailable(Exception):
 
 
 def fetch(service, url, **params):
+    # The free weather service allows about 600 places a minute. Wait for the
+    # next minute so that a long trip can finish.
+    for _ in range(4):
+        response = request(service, url, params)
+        if response.status_code != 429 or "Minutely" not in response.text:
+            break
+        sleep(20)
+    if response.status_code == 429:
+        raise Unavailable(f"{service} reached its request limit. Try again later.")
+    if service == "Routing" and response.status_code == 400:
+        return {}
     try:
-        for attempt in range(2):
-            try:
-                response = requests.get(
-                    url,
-                    params=params,
-                    timeout=(5, 18),
-                    headers={"User-Agent": "Wayline-RoutePlanner/1.0"},
-                )
-                if response.status_code < 500 or attempt:
-                    break
-            except (requests.ConnectionError, requests.Timeout):
-                if attempt:
-                    raise
-            sleep(1.1)
-        if response.status_code == 429:
-            raise Unavailable(f"{service} reached its request limit. Try again later.")
-        if service == "Routing" and response.status_code == 400:
-            return {}
         response.raise_for_status()
         return response.json()
     except requests.RequestException as exc:
         raise Unavailable(f"{service} is unavailable. Please try again.") from exc
 
 
+def request(service, url, params):
+    try:
+        for attempt in range(2):
+            try:
+                response = requests.get(
+                    url,
+                    params=params,
+                    timeout=(4, 12),
+                    headers={"User-Agent": "Wayline-RoutePlanner/1.0"},
+                )
+                if response.status_code < 500 or attempt:
+                    return response
+            except (requests.ConnectionError, requests.Timeout):
+                if attempt:
+                    raise
+            sleep(1.1)
+    except requests.RequestException as exc:
+        raise Unavailable(f"{service} is unavailable. Please try again.") from exc
+
+
 def locate(text):
-    city, _, region = text.partition(",")
+    # Accept "Chicago, IL, USA", "Chicago, USA" and "Chicago IL".
+    query = re.sub(r"(?i)(,.+),\s*(USA|US|United States)$", r"\1", text)
+    city, _, region = query.partition(",")
     region = region.strip()
+    region = "US" if region.upper() == "USA" else region
+    if not region and city[-3:-2] == " " and city[-2:] in STATE_NAMES:
+        city, region = city[:-3], city[-2:]
     if region:
         try:
             lat, lon = float(city), float(region)
@@ -69,7 +88,7 @@ def locate(text):
             count=50,
             language="en",
         )
-        cache.set(key, data, 3600)
+        cache.set(key, data, 86400)
     state = STATE_NAMES.get(region.upper())
     for row in data.get("results", []):
         admin = row.get("admin1", "")
@@ -90,6 +109,15 @@ def locate(text):
     raise ValueError(
         f"Could not find “{text}”. Enter a city, city and state, or latitude and longitude."
     )
+
+
+def drop_detour(track, middle):
+    """Cut the out-and-back stretch that only serves to reach the via point."""
+    later = {tuple(p[:2]): i for i, p in enumerate(track[middle:], middle)}
+    for i, p in enumerate(track[:middle]):
+        if tuple(p[:2]) in later:
+            return track[: i + 1] + track[later[tuple(p[:2])] + 1 :]
+    return track
 
 
 def directions(locations):
@@ -125,13 +153,15 @@ def directions(locations):
         ts = [t * factor for t in ts]
         line = route["geometry"]["coordinates"]
         track = [[x, y, d, t] for (x, y), d, t in zip(line, ds, ts, strict=True)]
+        if len(locations) > 2:
+            track = drop_detour(track, len(route["legs"][0]["annotation"]["distance"]))
         names = [
             road
             for road, length in roads.most_common(2)
             if length > route["distance"] * 0.1
         ]
         results.append((" / ".join(names) if names else "Local roads", track))
-    cache.set(key, results, 3600)
+    cache.set(key, results, 86400)
     return results
 
 
@@ -151,7 +181,10 @@ def routes(a, b):
                 (a[0] + b[0]) / 2 - offset * dy / factor,
                 (a[1] + b[1]) / 2 + offset * dx,
             )
-            candidates = directions([a, via, b])
+            try:
+                candidates = directions([a, via, b])
+            except Unavailable:
+                break
         for name, track in candidates:
             cells = {(round(x, 3), round(y, 3)) for x, y, _, _ in track}
             if any(
@@ -219,8 +252,8 @@ def forecasts(positions, start, hours, sample):
             result[pos] = cached
         else:
             missing.append(pos)
-    for j in range(0, len(missing), 40):
-        batch = missing[j : j + 40]
+    for j in range(0, len(missing), 100):
+        batch = missing[j : j + 100]
         rows = fetch(
             "Weather",
             "https://api.open-meteo.com/v1/forecast",
@@ -252,7 +285,9 @@ def forecasts(positions, start, hours, sample):
                     raise Unavailable(
                         "Forecast data is incomplete. Try another departure."
                     )
-                values.append([wind, (rain + showers) / 25.4, snow / 2.54])
+                # Rounding removes float noise at the exact risk limits.
+                rain = round((rain + showers) / 25.4, 4)
+                values.append([wind, rain, round(snow / 2.54, 4)])
             result[pos] = values
-            cache.set(f"weather:{start}:{pos}".replace(" ", ""), values, 900)
+            cache.set(f"weather:{start}:{pos}".replace(" ", ""), values, 3600)
     return result
