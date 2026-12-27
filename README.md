@@ -2,7 +2,7 @@
 
 Wayline helps a truck driver choose between three routes. It checks the weather at each part of the road for the time the truck will be there, applies the load limits, and recommends one route.
 
-**Live app:** https://wayline.130-210-33-163.sslip.io
+**Live app:** https://wayline-tau.vercel.app
 
 It opens with a sample trip that uses real roads and made-up weather. Select **Get live forecast** or **Edit trip** to use real forecasts.
 
@@ -76,7 +76,9 @@ Load rules: wind of 45 mph or more with a load over 30,000 lb is No travel. Wind
 
 ## Hosting
 
-The live app runs on one small Linux server as a user service that starts by itself. Settings come from a private `.env` file.
+Vercel serves the React build and runs Django for `/api/trip`. Each running instance has its own forecast cache and routing request limit.
+
+For a Linux server, set these environment variables and start Gunicorn from the project folder.
 
 ```sh
 DJANGO_SECRET_KEY=...            # any long random text
