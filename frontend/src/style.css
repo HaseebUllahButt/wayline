@@ -198,6 +198,12 @@ i.r4 {
   flex-basis: 0;
   border-radius: 1.5px;
 }
+.lane.fine {
+  gap: 0;
+}
+.lane.fine i {
+  border-radius: 0;
+}
 
 /* Frame */
 main {

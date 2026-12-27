@@ -125,7 +125,13 @@ export function TripMap({ trip, selected, select, dark }: Props) {
         on = i === selected,
         path = r.line.map(ll)
       const draw = (line: L.LatLngTuple[], weight: number, className: string) =>
-        L.polyline(line, { weight, className, opacity: 1, interactive: false }).addTo(group)
+        L.polyline(line, {
+          weight,
+          className,
+          opacity: 1,
+          interactive: false,
+          smoothFactor: 0.4,
+        }).addTo(group)
       draw(path, on ? 12 : 7, 'casing')
       draw(path, on ? 6 : 3, on ? 'road on' : 'road')
       for (const s of spans(r)) {
@@ -192,7 +198,7 @@ export function TripMap({ trip, selected, select, dark }: Props) {
       )
       const road = roads[selected]
       const length = road.reduce((sum, p, k) => sum + (k ? p.distanceTo(road[k - 1]) : 0), 0)
-      const dense = length / trip.routes[selected].points.length < 28
+      const dense = length / trip.routes[selected].points.length < 7
       element.current!.classList.toggle('dense', dense)
       const used = ends.map((p) => at(p).subtract([0, 14]))
       const stops = trip.routes[selected].points.map((p) => at(p.pos))

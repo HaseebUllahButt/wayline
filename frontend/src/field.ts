@@ -3,6 +3,7 @@ import { type Field, scales } from './trip'
 
 // One cold hue for weather strength. Warm colors belong to route risk only.
 const night = [
+  [54, 80, 100, 0.26],
   [64, 100, 124, 0.38],
   [78, 126, 154, 0.52],
   [108, 160, 188, 0.62],
@@ -10,6 +11,7 @@ const night = [
   [208, 232, 242, 0.8],
 ]
 const day = [
+  [184, 210, 226, 0.34],
   [158, 196, 218, 0.42],
   [112, 164, 198, 0.52],
   [66, 126, 172, 0.58],
@@ -50,24 +52,24 @@ export function paint(
   const gw = Math.ceil(w / step) + 2,
     gh = Math.ceil(h / step) + 2
   const values = new Float32Array(gw * gh),
+    weights = new Float32Array(gw * gh),
     cover = new Float32Array(gw * gh)
-  for (let y = 0; y < gh; y++)
-    for (let x = 0; x < gw; x++) {
-      let total = 0,
-        weight = 0,
-        near = 0
-      for (const [px, py, value] of points) {
+  // Visit only the nodes near each observation. This keeps the slider smooth.
+  for (const [px, py, value] of points)
+    for (let y = Math.max(0, Math.ceil(py - radius)); y < Math.min(gh, py + radius); y++)
+      for (let x = Math.max(0, Math.ceil(px - radius)); x < Math.min(gw, px + radius); x++) {
         const d = ((x - px) ** 2 + (y - py) ** 2) / radius ** 2
         if (d >= 1) continue
         const k = (1 - d) ** 3 / (d + 0.12)
-        total += value * k
-        weight += k
-        near += (1 - d) ** 2
+        const i = y * gw + x
+        values[i] += value * k
+        weights[i] += k
+        cover[i] += (1 - d) ** 2
       }
-      const i = y * gw + x
-      values[i] = weight ? total / weight : 0
-      cover[i] = Math.min(1, near * 2.2)
-    }
+  for (let i = 0; i < values.length; i++) {
+    if (weights[i]) values[i] /= weights[i]
+    cover[i] = Math.min(1, cover[i] * 2.2)
+  }
   const breaks = scales[layer],
     steps = bands(dark)
   const read = (grid: Float32Array, i: number, fx: number, fy: number) =>
@@ -78,13 +80,15 @@ export function paint(
       const gx = Math.floor(x / step),
         gy = Math.floor(y / step),
         i = gy * gw + gx
+      const shown = read(cover, i, x / step - gx, y / step - gy)
+      if (!shown) continue
       const value = read(values, i, x / step - gx, y / step - gy)
       const slope =
         (Math.abs(values[i + 1] - values[i]) + Math.abs(values[i + gw] - values[i])) / step
-      const soft = Math.max(slope, breaks[0] / 1000)
-      let level = 0
-      for (const b of breaks) level += Math.min(1, Math.max(0, (value - b) / soft + 0.5))
-      if (!level) continue
+      const soft = Math.max(slope, breaks[1] / 1000)
+      let level = 1
+      for (let n = 1; n < breaks.length; n++)
+        level += Math.min(1, Math.max(0, (value - breaks[n]) / soft + 0.5))
       const lower = Math.max(0, Math.ceil(level) - 2),
         upper = Math.ceil(level) - 1,
         f = level - upper
@@ -93,7 +97,7 @@ export function paint(
         o = 4 * (y * w + x)
       for (let c = 0; c < 3; c++) image.data[o + c] = a[c] * (1 - f) + b[c] * f
       const alpha = upper ? a[3] * (1 - f) + b[3] * f : b[3] * f
-      image.data[o + 3] = alpha * read(cover, i, x / step - gx, y / step - gy) * 255
+      image.data[o + 3] = alpha * shown * 255
     }
   ctx.putImageData(image, 0, 0)
 }

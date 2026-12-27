@@ -28,10 +28,11 @@ export type Trip = Form & {
 }
 export const levels = ['Low', 'Moderate', 'High', 'Severe', 'No travel']
 export const layers = ['Wind speed', 'Rainfall', 'Snowfall', 'Weather off']
+// Start of each heatmap band. The first band shows the corridor in calm weather.
 export const scales = [
-  [15, 25, 35, 45, 55],
-  [0.05, 0.1, 0.25, 0.5, 1],
-  [0.25, 0.5, 1, 2, 3],
+  [0, 10, 25, 35, 45, 55],
+  [0, 0.02, 0.1, 0.25, 0.5, 1],
+  [0, 0.1, 0.5, 1, 2, 3],
 ]
 export const clock = (t: number) =>
   new Date(t * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
@@ -60,7 +61,10 @@ export const initial: Form = {
 }
 
 // Mile reached at each vertex of the route line, scaled to the road distance.
+const known = new WeakMap<Route, number[]>()
 function milestones(route: Route) {
+  const saved = known.get(route)
+  if (saved) return saved
   const marks = [0]
   for (let i = 1; i < route.line.length; i++) {
     const [x, y] = route.line[i],
@@ -68,23 +72,33 @@ function milestones(route: Route) {
     marks.push(marks[i - 1] + Math.hypot((x - u) * Math.cos((y * Math.PI) / 180), y - v))
   }
   const scale = route.distance / (marks.at(-1) || 1)
-  return marks.map((m) => m * scale)
+  const miles = marks.map((m) => m * scale)
+  known.set(route, miles)
+  return miles
+}
+// First vertex at or past a mile. Long routes have over 30,000 vertices.
+function vertex(marks: number[], mile: number) {
+  let low = 1,
+    high = marks.length - 1
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (marks[middle] >= mile) high = middle
+    else low = middle + 1
+  }
+  return low
 }
 // Part of the route line between two miles.
 export function stretch(route: Route, from: number, to: number): Pos[] {
   const marks = milestones(route)
   const at = (mile: number): Pos => {
-    const i = Math.max(
-      1,
-      marks.findIndex((m) => m >= mile),
-    )
+    const i = vertex(marks, mile)
     const [u, v] = route.line[i - 1],
       [x, y] = route.line[i]
     const f = Math.min(1, Math.max(0, (mile - marks[i - 1]) / (marks[i] - marks[i - 1] || 1)))
     return [u + (x - u) * f, v + (y - v) * f]
   }
   const end = Math.min(to, route.distance)
-  return [at(from), ...route.line.filter((_, i) => marks[i] > from && marks[i] < end), at(end)]
+  return [at(from), ...route.line.slice(vertex(marks, from), vertex(marks, end)), at(end)]
 }
 // Each checkpoint stands for the road halfway to its neighbors.
 export function spans(route: Route) {

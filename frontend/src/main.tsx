@@ -62,9 +62,26 @@ function Risk({ level }: { level: number }) {
     </span>
   )
 }
+function Checking() {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 12000)
+    return () => clearTimeout(timer)
+  }, [])
+  return (
+    <>
+      <LoaderCircle className="spin" />
+      {slow ? 'Long trips can take a minute…' : 'Checking routes…'}
+    </>
+  )
+}
 function Lane({ route }: { route: Route }) {
   return (
-    <span className="lane" role="img" aria-label="Risk along the route">
+    <span
+      className={route.points.length > 60 ? 'lane fine' : 'lane'}
+      role="img"
+      aria-label="Risk along the route"
+    >
       {spans(route).map((s, i) => (
         <i key={i} className={'r' + s.risk} style={{ flexGrow: s.to - s.from }} />
       ))}
@@ -429,7 +446,7 @@ function App() {
                   <button className="primary">
                     {loading ? (
                       <>
-                        <LoaderCircle className="spin" /> Checking routes…
+                        <Checking />
                       </>
                     ) : (
                       'Compare routes'
@@ -454,7 +471,7 @@ function App() {
                 <div className="actions">
                   {loading ? (
                     <span className="status" role="status">
-                      <LoaderCircle className="spin" /> Checking routes…
+                      <Checking />
                     </span>
                   ) : (
                     <>
@@ -479,7 +496,7 @@ function App() {
               </>
             ) : (
               <span className="status" role="status">
-                <LoaderCircle className="spin" /> Checking routes…
+                <Checking />
               </span>
             )}
           </div>
@@ -513,11 +530,8 @@ function App() {
                         </span>
                       </span>
                       <Lane route={r} />
-                      {trip.best === i ? (
-                        <strong>Best. {why(trip)}</strong>
-                      ) : (
-                        <span className="exposed">{exposure(r)}</span>
-                      )}
+                      {trip.best === i && <strong>Best. {why(trip)}</strong>}
+                      <span className="exposed">{exposure(r)}</span>
                     </button>
                     {i === selected && (
                       <button className="more" onClick={() => setModal('details')}>
