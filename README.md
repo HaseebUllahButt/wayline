@@ -1,60 +1,93 @@
 # Wayline
 
-Compare up to three driving routes by weather exposure, load and journey time. This is a planning prototype. OSRM uses a car profile. Check truck restrictions, road closures and official weather warnings separately.
+Wayline helps a truck driver choose between three routes. It checks the weather at each part of the road for the time the truck will be there, applies the load limits, and recommends one route.
 
-## Run locally
+**Live app:** https://wayline.130-210-33-163.sslip.io
 
-Use Python 3.12 and Node 22.12 or newer. Run the API from the repository root.
+It opens with a sample trip that uses real roads and made-up weather. Select **Get live forecast** or **Edit trip** to use real forecasts.
+
+## Run it
+
+You need Python 3.12 and Node 22.12 or newer. No API keys are needed.
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/pip install -r requirements.txt
+cd frontend && npm ci && npm run build && cd ..
 .venv/bin/python backend/manage.py runserver 127.0.0.1:8175
 ```
 
-Run the frontend in another terminal.
+Open http://127.0.0.1:8175. Django serves both the API and the built frontend.
+
+To work on the frontend, keep Django running and start `npm run dev` in `frontend`.
+
+Run the tests with `.venv/bin/python backend/manage.py test backend`. They do not use the network.
+
+## How it works
+
+**Routes.** The backend asks OSRM for routes between the two places. If it gets fewer than three different routes, it asks again through a point on one side of the trip, then the other side. It skips a route when 93% of the shorter one is the same road. If a route goes to that extra point and comes back on the same road, that part is cut out.
+
+**Weather timing.** Checkpoints are placed every 10, 25 or 50 road miles, plus the destination. OSRM gives the driving time for each small piece of road, so each checkpoint gets its own arrival time. The app then reads the hourly forecast at that place and time. Wind is estimated between the two nearest hours. Rain and snow use the hourly total that covers the arrival time.
+
+**Risk.** Each checkpoint takes the worst level from wind, rain and snow.
+
+| Level | Wind (mph) | Rain (in/hr) | Snow (in/hr) |
+| --- | --- | --- | --- |
+| Low | under 25 | under 0.10 | under 0.5 |
+| Moderate | 25 to under 35 | 0.10 to under 0.25 | 0.5 to under 1 |
+| High | 35 to under 45 | 0.25 to under 0.50 | 1 to under 2 |
+| Severe | 45 to under 55 | 0.50 to 1.00 | 2 to 3 |
+| No travel | 55 or more | over 1.00 | over 3 |
+
+Load rules: wind of 45 mph or more with a load over 30,000 lb is No travel. Wind of 35 to under 45 mph with a load over 40,000 lb is Severe.
+
+**Recommendation.** A route with any No travel checkpoint cannot win. The others are compared by fewest Severe miles, then fewest High miles, then lowest average risk (0 to 4, weighted by miles), then shortest time. If all three routes are blocked, the app says so and recommends none. Each checkpoint counts for the road halfway to the checkpoints next to it.
+
+**Heatmap.** The app also gets forecasts at points about 22 miles to each side of the routes. The browser blends these points into a map layer for wind, rain or snow. The slider covers now to 48 hours ahead. The truck icon shows where the truck would be at that hour.
+
+## Where to look in the code
+
+- `backend/trips.py`: checkpoints, risk rules, route summary and recommendation.
+- `backend/services.py`: place search, routes and forecasts.
+- `backend/views.py`: checks the input and builds the answer for `/api/trip`.
+- `frontend/src/TripMap.tsx` and `field.ts`: the map and the heatmap.
+- `frontend/src/main.tsx`: the form, route list and details.
+
+## APIs
+
+- [OSRM](https://project-osrm.org/) public server for routes.
+- [Open-Meteo](https://open-meteo.com/) for forecasts and place search.
+- [OpenStreetMap](https://www.openstreetmap.org/copyright) for map tiles and road data.
+
+## Assumptions
+
+- The task lists 0.25 in both the Moderate and High rain bands. A shared limit goes to the higher level, except 1.00 in/hr of rain and 3 in/hr of snow, which stay Severe because No travel is "more than".
+- Wind bands have no gaps, so 34.5 mph is Moderate.
+- Times are shown in the time zone of your device.
+- Departure can be from this hour to seven days ahead.
+
+## Known limits
+
+- OSRM uses car driving times. It does not know truck height or weight limits, rest breaks or live traffic. Real truck trips will take longer.
+- The slider always starts at the current hour. If the truck leaves more than 48 hours from now, the truck icon does not appear, but the risk still uses the forecast for the arrival times.
+- For some places the app can find fewer than three different routes. It then shows the ones it found.
+- The free forecast service allows about 600 places a minute. A trip across the whole country at 10 miles needs about 900, so it can take over a minute. Roads are kept in memory for a day and forecasts for up to an hour, so the same trip is fast the second time.
+- Place search needs a city or coordinates. It does not know street addresses.
+
+## Hosting
+
+The live app runs on one small Linux server as a user service that starts by itself. Settings come from a private `.env` file.
 
 ```sh
-cd frontend
-npm ci
-npm run dev -- --port 5175
+DJANGO_SECRET_KEY=...            # any long random text
+DJANGO_ALLOWED_HOSTS=example.com # host names, separated by commas
+ROUTER_URL=...                   # optional, your own OSRM server
 ```
-
-Open http://localhost:5175. The first view uses three saved OSRM routes with simulated weather. Select **Get live forecast** to check the same trip with current forecasts.
-
-Select **Edit trip** to change the trip details. Select **Compare routes** to run a live search. Select **Use the sample trip** to restore the example.
-
-Try a city and state like Chicago, IL or coordinates like 41.8781, -87.6298. Check the resolved locations before using the results. The first matching place wins when several have the same name.
-
-## Read the application
-
-1. Start in [main.tsx](frontend/src/main.tsx). The form converts device time to Unix seconds. Vite forwards requests under `/api` to Django.
-2. Follow [views.py](backend/views.py) from `trip` to `plan`. GET returns the sample. POST accepts JSON with origin, destination, departure, load in pounds and interval in miles. Departure can range from the current hour to seven days ahead.
-3. Read [services.py](backend/services.py). Open-Meteo resolves places. OSRM supplies road coordinates, distances and durations. If direct alternatives fall short, the planner tries intermediate points on either side of the route. It skips paths that share at least 93% of the smaller set of rounded coordinate cells. These detours can include local roads or backtracking. The planner shows fewer routes when it cannot find three.
-4. Follow [trips.py](backend/trips.py). The planner scales segment times to the route total to account for turn delays. It locates checkpoints by cumulative road distance and estimates elapsed time within each segment. It includes both endpoints and the final partial interval.
-5. Open-Meteo supplies hourly wind, rain, showers and snow in batches of up to 40 locations. Wind uses mph. The planner interpolates wind at arrival and uses precipitation for the hour ending at or after arrival. It combines rain and showers in millimeters and converts snowfall from centimeters. Missing forecasts stop the comparison. Weather stays in process memory for 15 minutes and directions for one hour.
-6. Inspect [TripMap.tsx](frontend/src/TripMap.tsx) and [field.ts](frontend/src/field.ts). Leaflet draws routes and checkpoints. The canvas blends nearby samples by distance, including samples beside the roads. Playback uses 49 hourly frames from the current hour through hour 48. During the trip, the truck marker shows the estimated position at the selected hour. Changing the frame leaves arrival risk unchanged. The heatmap estimates conditions between observations.
-7. Select a route to highlight it. Select the checkpoint count on that route to see the arrival forecast and exposure summary. Compare the colored strip against the table. The route strip follows road distance from origin to destination.
-
-## Decision rules
-
-Risk takes the highest level across wind, rain and snow. The risk guide shows the exact bands. Shared precipitation boundaries use the higher band. Exactly 1 in/hr of rain and 3 in/hr of snow remain severe. Wind speeds use continuous ranges. Load comparisons use strict greater-than thresholds.
-
-Each checkpoint represents half the distance to each neighbor. This gives short final segments their correct weight. Scores run from 0 for low to 4 for no travel. The planner excludes any route with a no-travel checkpoint. It compares severe miles, high miles, distance-weighted average risk and travel time in that order. If every route is blocked, none wins.
-
-## Checks
 
 ```sh
-.venv/bin/python backend/manage.py test backend
-cd frontend
-npm run build
+cd backend
+DJANGO_SETTINGS_MODULE=settings ../.venv/bin/gunicorn "django.core.wsgi:get_wsgi_application()" \
+  --bind 127.0.0.1:8175 --workers 1 --threads 12 --timeout 120 --graceful-timeout 5
 ```
 
-Tests use sample data and mocked forecasts. Check live service availability separately. The public services can throttle requests. The planner limits each route to 4,500 miles. Trips must fit the available forecast window.
-
-## Data and hosting
-
-- [Open-Meteo forecast](https://open-meteo.com/en/docs) and [geocoding](https://open-meteo.com/en/docs/geocoding-api) with place data from GeoNames.
-- [OSRM](https://project-osrm.org/docs/v5.24.0/api/) and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The sample stores simplified roads via Kalamazoo, South Bend and Fort Wayne. Map tiles follow the [OpenStreetMap usage policy](https://operations.osmfoundation.org/policies/tiles/).
-- Live searches send place names or coordinates to external providers. No account, database or provider key is required for the local demo.
-- For hosting, serve the frontend build and proxy `/api` to a production Django server under the same origin. Set `DJANGO_SECRET_KEY` and `DJANGO_ALLOWED_HOSTS`. Configure `ROUTER_URL` for a dedicated OSRM instance. Check provider terms and add request limits before public use.
+Use one worker. The saved forecasts and the limit of one route request a second live in its memory.
